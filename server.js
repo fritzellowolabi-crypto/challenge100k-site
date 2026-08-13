@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const path = require('path');
 const fs = require('fs');
+const { Redis } = require('@upstash/redis');
 
 const app = express();
 app.use(cors());
@@ -31,21 +32,64 @@ const ACTIONS_CATALOG = [
 ];
 
 // ============================================================
-// BASE DE DONNÉES (fichier JSON — aucune compilation native requise)
+// BASE DE DONNÉES
 // ============================================================
-function loadDB() {
+// En production (Render), les données sont stockées sur Upstash Redis :
+// gratuit, sans expiration, et surtout PERSISTANT — contrairement au
+// disque local de Render qui est effacé à chaque redémarrage du service
+// (ce qui arrive automatiquement sur le plan Free après inactivité).
+//
+// Pour que ça marche, deux variables d'environnement doivent être
+// définies sur Render : UPSTASH_REDIS_REST_URL et UPSTASH_REDIS_REST_TOKEN
+// (récupérables sur le dashboard Upstash, après création d'une base Redis).
+//
+// En local (sur ton PC, sans ces variables), le site utilise automatiquement
+// un simple fichier data.json — pratique pour tester sans compte Upstash.
+const DB_KEY = 'challenge100k:db';
+const useRedis = Boolean(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN);
+
+const redis = useRedis
+  ? new Redis({
+      url: process.env.UPSTASH_REDIS_REST_URL,
+      token: process.env.UPSTASH_REDIS_REST_TOKEN,
+    })
+  : null;
+
+if (!useRedis) {
+  console.warn('⚠️  UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN absentes — utilisation du fichier local data.json (mode développement uniquement, les données seront perdues sur Render).');
+}
+
+const EMPTY_DB = { nextId: 1, participants: [] };
+
+async function loadDB() {
+  if (useRedis) {
+    try {
+      const data = await redis.get(DB_KEY);
+      if (!data) return { ...EMPTY_DB };
+      // Le client @upstash/redis retourne déjà l'objet désérialisé
+      return typeof data === 'string' ? JSON.parse(data) : data;
+    } catch (e) {
+      console.error('Erreur de lecture Upstash Redis :', e);
+      return { ...EMPTY_DB };
+    }
+  }
+
   if (!fs.existsSync(DB_FILE)) {
-    return { nextId: 1, participants: [] };
+    return { ...EMPTY_DB };
   }
   try {
     return JSON.parse(fs.readFileSync(DB_FILE, 'utf-8'));
   } catch (e) {
     console.error('Erreur de lecture de data.json, réinitialisation.', e);
-    return { nextId: 1, participants: [] };
+    return { ...EMPTY_DB };
   }
 }
 
-function saveDB(db) {
+async function saveDB(db) {
+  if (useRedis) {
+    await redis.set(DB_KEY, JSON.stringify(db));
+    return;
+  }
   fs.writeFileSync(DB_FILE, JSON.stringify(db, null, 2), 'utf-8');
 }
 
@@ -100,8 +144,8 @@ function requireAdmin(req, res, next) {
 // ============================================================
 
 // Classement général, trié par points décroissants
-app.get('/api/classement', (req, res) => {
-  const db = loadDB();
+app.get('/api/classement', async (req, res) => {
+  const db = await loadDB();
   const ranking = db.participants
     .map(getParticipantDetail)
     .sort((a, b) => b.total - a.total)
@@ -114,8 +158,8 @@ app.get('/api/classement', (req, res) => {
 });
 
 // Espace personnel d'un élève via son code à 4 chiffres
-app.get('/api/participant/:code', (req, res) => {
-  const db = loadDB();
+app.get('/api/participant/:code', async (req, res) => {
+  const db = await loadDB();
   const participant = db.participants.find((p) => p.code === req.params.code);
   if (!participant) {
     return res.status(404).json({ error: "Code introuvable. Vérifie ton code participant." });
@@ -132,7 +176,7 @@ app.get('/api/participant/:code', (req, res) => {
 // ROUTES ADMIN (protégées par mot de passe)
 // ============================================================
 
-app.post('/api/admin/login', (req, res) => {
+app.post('/api/admin/login', async (req, res) => {
   const { password } = req.body;
   if (password !== ADMIN_PASSWORD) {
     return res.status(401).json({ error: 'Mot de passe incorrect.' });
@@ -140,12 +184,12 @@ app.post('/api/admin/login', (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/admin/catalog', requireAdmin, (req, res) => {
+app.get('/api/admin/catalog', requireAdmin, async (req, res) => {
   res.json({ catalog: ACTIONS_CATALOG });
 });
 
-app.get('/api/admin/participants', requireAdmin, (req, res) => {
-  const db = loadDB();
+app.get('/api/admin/participants', requireAdmin, async (req, res) => {
+  const db = await loadDB();
   const detailed = db.participants
     .slice()
     .reverse()
@@ -154,12 +198,12 @@ app.get('/api/admin/participants', requireAdmin, (req, res) => {
   res.json({ participants: detailed });
 });
 
-app.post('/api/admin/participants', requireAdmin, (req, res) => {
+app.post('/api/admin/participants', requireAdmin, async (req, res) => {
   const { name, phone } = req.body;
   if (!name || !name.trim()) {
     return res.status(400).json({ error: 'Le nom est obligatoire.' });
   }
-  const db = loadDB();
+  const db = await loadDB();
   const code = generateCode(db);
   const participant = {
     id: db.nextId++,
@@ -171,28 +215,28 @@ app.post('/api/admin/participants', requireAdmin, (req, res) => {
     bonuses: [],
   };
   db.participants.push(participant);
-  saveDB(db);
+  await saveDB(db);
 
   res.json({ participant: getParticipantDetail(participant) });
 });
 
-app.delete('/api/admin/participants/:id', requireAdmin, (req, res) => {
-  const db = loadDB();
+app.delete('/api/admin/participants/:id', requireAdmin, async (req, res) => {
+  const db = await loadDB();
   const id = Number(req.params.id);
   db.participants = db.participants.filter((p) => p.id !== id);
-  saveDB(db);
+  await saveDB(db);
   res.json({ ok: true });
 });
 
 // Coche / décoche une action pour un participant — les points se recalculent automatiquement
-app.post('/api/admin/actions/toggle', requireAdmin, (req, res) => {
+app.post('/api/admin/actions/toggle', requireAdmin, async (req, res) => {
   const { participantId, actionKey, completed } = req.body;
 
   if (!ACTIONS_CATALOG.some((a) => a.key === actionKey)) {
     return res.status(400).json({ error: 'Action inconnue.' });
   }
 
-  const db = loadDB();
+  const db = await loadDB();
   const participant = db.participants.find((p) => p.id === Number(participantId));
   if (!participant) {
     return res.status(404).json({ error: 'Participant introuvable.' });
@@ -206,18 +250,18 @@ app.post('/api/admin/actions/toggle', requireAdmin, (req, res) => {
     participant.actions = participant.actions.filter((k) => k !== actionKey);
   }
 
-  saveDB(db);
+  await saveDB(db);
   res.json({ participant: getParticipantDetail(participant) });
 });
 
 // Ajoute un bonus manuel (qualité, originalité, régularité...)
-app.post('/api/admin/bonus', requireAdmin, (req, res) => {
+app.post('/api/admin/bonus', requireAdmin, async (req, res) => {
   const { participantId, points, reason } = req.body;
   if (!points || isNaN(points)) {
     return res.status(400).json({ error: 'Le nombre de points est invalide.' });
   }
 
-  const db = loadDB();
+  const db = await loadDB();
   const participant = db.participants.find((p) => p.id === Number(participantId));
   if (!participant) {
     return res.status(404).json({ error: 'Participant introuvable.' });
@@ -230,17 +274,17 @@ app.post('/api/admin/bonus', requireAdmin, (req, res) => {
     createdAt: new Date().toISOString(),
   });
 
-  saveDB(db);
+  await saveDB(db);
   res.json({ participant: getParticipantDetail(participant) });
 });
 
-app.delete('/api/admin/bonus/:id', requireAdmin, (req, res) => {
-  const db = loadDB();
+app.delete('/api/admin/bonus/:id', requireAdmin, async (req, res) => {
+  const db = await loadDB();
   const bonusId = Number(req.params.id);
   db.participants.forEach((p) => {
     p.bonuses = p.bonuses.filter((b) => b.id !== bonusId);
   });
-  saveDB(db);
+  await saveDB(db);
   res.json({ ok: true });
 });
 

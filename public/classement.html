@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Classement — Challenge 100K</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="index.html" class="logo">CHALLENGE <span>100K</span></a>
+    <div class="nav-links">
+      <a href="index.html">Accueil</a>
+      <a href="classement.html" class="active">Classement</a>
+      <a href="mon-espace.html">Mon espace</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="wrap">
+    <div class="eyebrow">En direct</div>
+    <h1 class="page-title">Classement général</h1>
+    <p class="page-sub">Le classement se met à jour automatiquement dès qu'un point est attribué. Actualisé toutes les 10 secondes.</p>
+
+    <div class="card" style="margin-top:32px; padding:0;" id="ranking-card">
+      <div class="empty-state" id="loading">Chargement du classement…</div>
+    </div>
+
+    <p class="spinner" id="updated-at" style="margin-top:16px;"></p>
+  </div>
+</main>
+
+<script>
+async function loadRanking(){
+  try{
+    const res = await fetch('/api/classement');
+    const data = await res.json();
+    const card = document.getElementById('ranking-card');
+
+    if (!data.ranking.length){
+      card.innerHTML = '<div class="empty-state">Aucun participant pour le moment. Le classement apparaîtra dès que le challenge commence.</div>';
+      return;
+    }
+
+    card.innerHTML = data.ranking.map(p => {
+      const cls = p.rank === 1 ? 'top1' : p.rank === 2 ? 'top2' : p.rank === 3 ? 'top3' : '';
+      const medal = p.rank === 1 ? '🥇' : p.rank === 2 ? '🥈' : p.rank === 3 ? '🥉' : p.rank;
+      return `
+        <div class="rank-row ${cls}">
+          <div class="rank-num">${medal}</div>
+          <div class="rank-name">${escapeHtml(p.name)}</div>
+          <div class="rank-points">${p.total} pts</div>
+        </div>
+      `;
+    }).join('');
+
+    const d = new Date(data.updatedAt);
+    document.getElementById('updated-at').textContent = 'Dernière mise à jour : ' + d.toLocaleTimeString('fr-FR');
+  } catch(err){
+    document.getElementById('loading').textContent = "Impossible de charger le classement. Réessaie dans un instant.";
+  }
+}
+
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+loadRanking();
+setInterval(loadRanking, 10000);
+</script>
+
+</body>
+</html>

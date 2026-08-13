@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin — Challenge 100K</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+<style>
+  .participant-card{ margin-bottom:16px; }
+  .participant-head{ display:flex; align-items:center; justify-content:space-between; margin-bottom:14px; cursor:pointer; }
+  .participant-head-left{ display:flex; align-items:center; gap:12px; }
+  .participant-code{ font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--cream-dim); background:var(--ink); padding:3px 8px; border-radius:3px; }
+  .participant-total{ font-family:'JetBrains Mono',monospace; color:var(--gold); font-weight:700; }
+  .participant-body{ display:none; border-top:1px solid var(--line); padding-top:16px; margin-top:4px; }
+  .participant-body.open{ display:block; }
+  .bonus-form{ display:flex; gap:8px; margin-top:14px; }
+  .bonus-form input:first-child{ max-width:100px; }
+  .delete-x{ color:var(--ember); cursor:pointer; font-size:12px; margin-left:8px; }
+  .add-form{ display:flex; gap:10px; flex-wrap:wrap; align-items:flex-end; }
+  .add-form > div{ flex:1; min-width:160px; }
+  .search-bar{ margin-bottom:20px; }
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="index.html" class="logo">CHALLENGE <span>100K</span> — ADMIN</a>
+    <div class="nav-links">
+      <a href="index.html">Accueil</a>
+      <a href="classement.html">Classement public</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="wrap">
+
+    <!-- ===== LOGIN ===== -->
+    <div id="login-view">
+      <div class="eyebrow">Accès restreint</div>
+      <h1 class="page-title">Espace admin</h1>
+      <div class="card" style="max-width:360px; margin-top:28px;">
+        <label for="password-input">Mot de passe admin</label>
+        <input type="password" id="password-input" placeholder="••••••••">
+        <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="login()">Se connecter</button>
+        <p class="spinner" id="login-error" style="margin-top:10px; color:var(--ember);"></p>
+      </div>
+    </div>
+
+    <!-- ===== DASHBOARD ===== -->
+    <div id="dashboard-view" style="display:none;">
+      <div class="eyebrow">Gestion des 50 places</div>
+      <h1 class="page-title">Tableau de bord</h1>
+
+      <div class="card" style="margin-top:28px; border-color:var(--gold);">
+        <p style="font-size:13px; color:var(--cream-dim); margin-bottom:8px;">📢 Canal WhatsApp à transmettre après chaque paiement confirmé :</p>
+        <a href="https://whatsapp.com/channel/0029VbD5l318qIzmQ0FgIo11" target="_blank" rel="noopener" style="font-size:13px; color:var(--gold); word-break:break-all;">https://whatsapp.com/channel/0029VbD5l318qIzmQ0FgIo11</a>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <h3 style="font-size:15px; font-family:'Inter',sans-serif; text-transform:none; font-weight:700; margin-bottom:14px;">Ajouter un participant</h3>
+        <div class="add-form">
+          <div>
+            <label>Nom</label>
+            <input type="text" id="new-name" placeholder="Nom complet">
+          </div>
+          <div>
+            <label>Téléphone (optionnel)</label>
+            <input type="text" id="new-phone" placeholder="+229 ...">
+          </div>
+          <button class="btn-primary" onclick="addParticipant()">Ajouter</button>
+        </div>
+        <p class="spinner" id="add-error" style="margin-top:10px; color:var(--ember);"></p>
+      </div>
+
+      <input type="text" class="search-bar" id="search-input" placeholder="Rechercher un participant..." oninput="renderParticipants()" style="margin-top:24px;">
+
+      <div id="participants-list"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+let ADMIN_PASSWORD = '';
+let CATALOG = [];
+let PARTICIPANTS = [];
+let openId = null;
+
+async function login(){
+  const password = document.getElementById('password-input').value;
+  const errorEl = document.getElementById('login-error');
+  errorEl.textContent = '';
+
+  try{
+    const res = await fetch('/api/admin/login', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ password })
+    });
+    if (!res.ok){
+      errorEl.textContent = 'Mot de passe incorrect.';
+      return;
+    }
+    ADMIN_PASSWORD = password;
+    document.getElementById('login-view').style.display = 'none';
+    document.getElementById('dashboard-view').style.display = 'block';
+    await loadCatalog();
+    await loadParticipants();
+  } catch(err){
+    errorEl.textContent = 'Erreur de connexion.';
+  }
+}
+
+function authHeaders(){
+  return { 'Content-Type': 'application/json', 'x-admin-password': ADMIN_PASSWORD };
+}
+
+async function loadCatalog(){
+  const res = await fetch('/api/admin/catalog', { headers: authHeaders() });
+  const data = await res.json();
+  CATALOG = data.catalog;
+}
+
+async function loadParticipants(){
+  const res = await fetch('/api/admin/participants', { headers: authHeaders() });
+  const data = await res.json();
+  PARTICIPANTS = data.participants;
+  renderParticipants();
+}
+
+function renderParticipants(){
+  const search = document.getElementById('search-input').value.toLowerCase();
+  const list = document.getElementById('participants-list');
+  const filtered = PARTICIPANTS.filter(p => p.name.toLowerCase().includes(search));
+
+  if (!filtered.length){
+    list.innerHTML = '<div class="empty-state">Aucun participant trouvé.</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(p => `
+    <div class="card participant-card">
+      <div class="participant-head" onclick="toggleOpen(${p.id})">
+        <div class="participant-head-left">
+          <span class="participant-code">#${p.code}</span>
+          <strong>${escapeHtml(p.name)}</strong>
+        </div>
+        <div class="participant-total">${p.total} pts</div>
+      </div>
+      <div class="participant-body ${openId === p.id ? 'open' : ''}" id="body-${p.id}">
+        ${p.actions.map(a => `
+          <div class="action-row">
+            <div class="action-check ${a.completed ? 'checked' : ''}" onclick="toggleAction(${p.id}, '${a.key}', ${!a.completed})">${a.completed ? '✓' : ''}</div>
+            <div class="action-label">${escapeHtml(a.label)}</div>
+            <div class="action-points">+${a.points}</div>
+          </div>
+        `).join('')}
+
+        <div class="bonus-form">
+          <input type="number" id="bonus-points-${p.id}" placeholder="Pts">
+          <input type="text" id="bonus-reason-${p.id}" placeholder="Raison (qualité, régularité...)">
+          <button class="btn-ghost btn-small" onclick="addBonus(${p.id})">+ Bonus</button>
+        </div>
+        ${p.bonuses.map(b => `
+          <div class="action-row">
+            <div class="action-label" style="color:var(--cream-dim); font-size:13px;">${escapeHtml(b.reason || 'Bonus')}</div>
+            <div class="action-points" style="color:var(--gold);">+${b.points}</div>
+            <span class="delete-x" onclick="deleteBonus(${b.id}, ${p.id})">supprimer</span>
+          </div>
+        `).join('')}
+
+        <button class="btn-danger btn-small" style="margin-top:16px;" onclick="deleteParticipant(${p.id})">Retirer ce participant</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+function toggleOpen(id){
+  openId = openId === id ? null : id;
+  renderParticipants();
+}
+
+async function addParticipant(){
+  const name = document.getElementById('new-name').value;
+  const phone = document.getElementById('new-phone').value;
+  const errorEl = document.getElementById('add-error');
+  errorEl.textContent = '';
+
+  if (!name.trim()){
+    errorEl.textContent = 'Le nom est obligatoire.';
+    return;
+  }
+
+  const res = await fetch('/api/admin/participants', {
+    method: 'POST', headers: authHeaders(), body: JSON.stringify({ name, phone })
+  });
+  const data = await res.json();
+  if (!res.ok){
+    errorEl.textContent = data.error;
+    return;
+  }
+  document.getElementById('new-name').value = '';
+  document.getElementById('new-phone').value = '';
+  alert('Participant ajouté ! Code à lui communiquer : ' + data.participant.code);
+  await loadParticipants();
+}
+
+async function deleteParticipant(id){
+  if (!confirm('Retirer ce participant définitivement ?')) return;
+  await fetch('/api/admin/participants/' + id, { method: 'DELETE', headers: authHeaders() });
+  await loadParticipants();
+}
+
+async function toggleAction(participantId, actionKey, completed){
+  await fetch('/api/admin/actions/toggle', {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ participantId, actionKey, completed })
+  });
+  await loadParticipants();
+}
+
+async function addBonus(participantId){
+  const points = document.getElementById('bonus-points-' + participantId).value;
+  const reason = document.getElementById('bonus-reason-' + participantId).value;
+  if (!points){ return; }
+  await fetch('/api/admin/bonus', {
+    method: 'POST', headers: authHeaders(),
+    body: JSON.stringify({ participantId, points, reason })
+  });
+  await loadParticipants();
+}
+
+async function deleteBonus(bonusId, participantId){
+  await fetch('/api/admin/bonus/' + bonusId, { method: 'DELETE', headers: authHeaders() });
+  await loadParticipants();
+}
+
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+document.getElementById('password-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') login();
+});
+</script>
+
+</body>
+</html>

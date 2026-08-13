@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mon espace — Challenge 100K</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a href="index.html" class="logo">CHALLENGE <span>100K</span></a>
+    <div class="nav-links">
+      <a href="index.html">Accueil</a>
+      <a href="classement.html">Classement</a>
+      <a href="mon-espace.html" class="active">Mon espace</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="wrap">
+    <div class="eyebrow">Ma progression</div>
+    <h1 class="page-title">Mon espace</h1>
+    <p class="page-sub">Entre le code à 4 chiffres reçu après ton inscription pour voir ta progression.</p>
+
+    <div class="card" style="max-width:360px; margin-top:32px;" id="code-form">
+      <label for="code-input">Ton code participant</label>
+      <input type="text" id="code-input" inputmode="numeric" maxlength="4" placeholder="Ex : 4821">
+      <button class="btn-primary" style="width:100%; margin-top:14px;" onclick="loadProfile()">Voir ma progression</button>
+      <p class="spinner" id="form-error" style="margin-top:10px; color:var(--ember);"></p>
+    </div>
+
+    <div id="profile-view" style="display:none; margin-top:32px;">
+      <div class="card">
+        <div class="eyebrow" id="profile-rank-label">Ta position</div>
+        <h2 style="font-size:32px; margin-top:6px;" id="profile-name">—</h2>
+
+        <div class="stat-grid">
+          <div class="stat-box"><div class="num" id="profile-total">0</div><div class="lbl">Points totaux</div></div>
+          <div class="stat-box"><div class="num" id="profile-rank">—</div><div class="lbl">Ta position</div></div>
+          <div class="stat-box"><div class="num" id="profile-count">0</div><div class="lbl">Sur inscrits</div></div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:20px; border-color:var(--gold);">
+        <h3 style="font-size:16px; font-family:'Inter',sans-serif; text-transform:none; font-weight:700; margin-bottom:8px;">📢 Rejoins la communauté</h3>
+        <p style="font-size:14px; color:var(--cream-dim); margin-bottom:14px;">Toutes les annonces, le classement en direct et les échanges entre participants se passent ici.</p>
+        <a href="https://whatsapp.com/channel/0029VbD5l318qIzmQ0FgIo11" target="_blank" rel="noopener" class="btn-primary" style="display:block; text-align:center; text-decoration:none;">Rejoindre le canal WhatsApp</a>
+      </div>
+
+      <div class="card" style="margin-top:20px;">
+        <h3 style="font-size:16px; font-family:'Inter',sans-serif; text-transform:none; font-weight:700; margin-bottom:14px;">Actions accomplies</h3>
+        <div id="actions-list"></div>
+      </div>
+
+      <div class="card" style="margin-top:20px;" id="bonus-card">
+        <h3 style="font-size:16px; font-family:'Inter',sans-serif; text-transform:none; font-weight:700; margin-bottom:14px;">Bonus reçus</h3>
+        <div id="bonus-list"></div>
+      </div>
+
+      <button class="btn-ghost" style="margin-top:20px;" onclick="reset()">Changer de code</button>
+    </div>
+  </div>
+</main>
+
+<script>
+async function loadProfile(){
+  const code = document.getElementById('code-input').value.trim();
+  const errorEl = document.getElementById('form-error');
+  errorEl.textContent = '';
+
+  if (!code || code.length !== 4){
+    errorEl.textContent = 'Entre ton code à 4 chiffres.';
+    return;
+  }
+
+  try{
+    const res = await fetch('/api/participant/' + encodeURIComponent(code));
+    if (!res.ok){
+      const err = await res.json();
+      errorEl.textContent = err.error || 'Code introuvable.';
+      return;
+    }
+    const data = await res.json();
+    renderProfile(data);
+  } catch(err){
+    errorEl.textContent = "Erreur de connexion. Réessaie.";
+  }
+}
+
+function renderProfile(data){
+  document.getElementById('code-form').style.display = 'none';
+  document.getElementById('profile-view').style.display = 'block';
+
+  document.getElementById('profile-name').textContent = data.name;
+  document.getElementById('profile-total').textContent = data.total;
+  document.getElementById('profile-rank').textContent = '#' + data.rank;
+  document.getElementById('profile-count').textContent = data.totalParticipants;
+
+  document.getElementById('actions-list').innerHTML = data.actions.map(a => `
+    <div class="action-row">
+      <div class="action-check ${a.completed ? 'checked' : ''}">${a.completed ? '✓' : ''}</div>
+      <div class="action-label">${escapeHtml(a.label)}</div>
+      <div class="action-points">+${a.points}</div>
+    </div>
+  `).join('');
+
+  const bonusEl = document.getElementById('bonus-list');
+  if (!data.bonuses.length){
+    bonusEl.innerHTML = '<p style="color:var(--cream-dim); font-size:14px;">Aucun bonus pour le moment.</p>';
+  } else {
+    bonusEl.innerHTML = data.bonuses.map(b => `
+      <div class="action-row">
+        <div class="action-label">${escapeHtml(b.reason || 'Bonus')}</div>
+        <div class="action-points" style="color:var(--gold);">+${b.points}</div>
+      </div>
+    `).join('');
+  }
+}
+
+function reset(){
+  document.getElementById('code-form').style.display = 'block';
+  document.getElementById('profile-view').style.display = 'none';
+  document.getElementById('code-input').value = '';
+}
+
+function escapeHtml(str){
+  const div = document.createElement('div');
+  div.textContent = str;
+  return div.innerHTML;
+}
+
+document.getElementById('code-input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') loadProfile();
+});
+</script>
+
+</body>
+</html>
